@@ -1,3 +1,3 @@
-# Jefit2Strong.csv.converter
-A simple python program used to convert csv exported from Jefit app to Strong app schema.
-This was also my first approach to Python language
+# Motra-to-Strong.csv-converter
+
+A simple python program used to convert a `xlsx` exported from the Motra app to a Strong `csv` for import into the Hevy app
