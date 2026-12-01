@@ -1,139 +1,403 @@
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["openpyxl>=3.1"]
+# ///
+"""Convert a Motra workout export (.xlsx) into a Strong-format CSV.
+
+The Strong CSV can be imported into Hevy (and other apps that read Strong
+exports). See README.md for the full workflow.
+"""
+
+from __future__ import annotations
+
+import argparse
 import csv
-from datetime import datetime
+import sys
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
 
-def create_weight_exercise(date, exercise_name, weight, reps, set_order):
-    return {
-        'Date': date,
-        'Workout Name': 'Jefit',
-        'Exercise Name': exercise_name,
-        'Set Order': set_order,
-        'Weight': weight,
-        'Weight Unit': 'kg',
-        'Reps': reps,
-        'RPE': '',
-        'Distance': '',
-        'Distance Unit': '',
-        'Seconds': '0',
-        'Notes': '',
-        'Workout Notes': '',
-        'Workout Duration': '50m'
-    }
+from exerciseList import hevy_exercises, strong_exercises, strong_extra_exercises
 
-def create_cardio_exercise(date, exercise_name, distance, seconds, set_order):
-    return {
-        'Date': date,
-        'Workout Name': 'Jefit',
-        'Exercise Name': exercise_name,
-        'Set Order': set_order,
-        'Weight': '',
-        'Weight Unit': '',
-        'Reps': '',
-        'RPE': '',
-        'Distance': distance,
-        'Distance Unit': 'km',
-        'Seconds': seconds,
-        'Notes': '',
-        'Workout Notes': '',
-        'Workout Duration': '50m'
-    }
+STRONG_HEADER = ['Date', 'Workout Name', 'Duration', 'Exercise Name', 'Set Order', 'Weight',
+                 'Reps', 'Distance', 'Seconds', 'Notes', 'Workout Notes', 'RPE']
+MAP_HEADER = ['motra_name', 'strong_name', 'confidence', 'note']
+SET_HEADER_FIRST = ('Exercise', 'Weight (kgs)')
+DEFAULT_OUTPUT = 'output/strong_workouts.csv'
+DEFAULT_MAP = 'exercise_map.csv'
 
-def create_bweight_exercise(date, exercise_name, reps, set_order):
-    return {
-        'Date': date,
-        'Workout Name': 'Jefit',
-        'Exercise Name': exercise_name,
-        'Set Order': set_order,
-        'Weight': '',
-        'Weight Unit': '',
-        'Reps': reps,
-        'RPE': '',
-        'Distance': '',
-        'Distance Unit': '',
-        'Seconds': '0',
-        'Notes': '',
-        'Workout Notes': '',
-        'Workout Duration': '50m'
-    }
 
-def build_weight_exercise(date, exercise_name, set_components, set_order):
-    comp0 = set_components[0]
-    comp1 = set_components[1] if len(set_components) > 1 else '1'
-    return create_weight_exercise(date, exercise_name, comp0, comp1, set_order)
+# --------------------------------------------------------------------------- parsing
 
-def build_cardio_exercise(date, exercise_name, set_components, set_order):
-    comp0 = set_components[0] if int(set_components[0]) > 0 else ''
-    comp1 = set_components[1] if len(set_components) > 1 else '1'
-    return create_cardio_exercise(date, exercise_name, comp0, comp1, set_order)
+@dataclass
+class Set:
+    row: int
+    exercise: str
+    weight: float
+    reps: float
+    seconds: float
+    distance_m: float
+    rest: float
+    note: str
 
-def build_bweight_exercise(date, exercise_name, set_components, set_order):
-    comp0 = set_components[0] 
-    comp1 = set_components[1] if len(set_components) > 1 else '1'
-    return create_bweight_exercise(date, exercise_name, comp1, set_order)
 
-def convert_date(date):
-    #datetime_object = datetime.strptime(date, '%d/%m/%Y %H:%M')
-    datetime_object = datetime.strptime(date, '%Y-%m-%d')
-    return datetime_object.strftime('%Y-%m-%d %H:%M:%S')
+@dataclass
+class Workout:
+    index: int
+    first_row: int
+    title: str
+    start: str = ''
+    last_row: int = 0
+    meta: dict = field(default_factory=dict)
+    hr_zones: list = field(default_factory=list)
+    sets: list = field(default_factory=list)
 
-def convert_exercise_name(exercise_name):
-    alternative_exercisename_list = {'Ab Crunch Machine':'Crunch (Machine)', 'Abdominal Pendulum':'Crunch', 'Alternate Heel Touchers':'Crunch', 'Alternate Heel Touches':'Crunch', 'Barbell Bench Press':'Bench Press (Barbell)', 'Barbell Bent Over Row':'Bent Over Row (Barbell)', 'Barbell Bent-Over Row':'Bent Over Row (Barbell)', 'Barbell Close Grip Preacher Curl':'Preacher Curl (Barbell)', 'Barbell Curl':'Bicep Curl (Barbell)', 'Barbell Deadlift':'Deadlift (Barbell)', 'Barbell Decline Bench Press':'Decline Bench Press (Barbell)', 'Barbell EZ Bar Reverse Grip Curl':'Bicep Curl (Barbell)', 'Barbell Glute Bridge':'Hip Thrust (Barbell)', 'Barbell Hip Thrust':'Hip Thrust (Barbell)', 'Barbell Incline Bench Press':'Incline Bench Press (Barbell)', 'Barbell Incline Bench Row':'Incline Row (Barbell)', 'Barbell Lying Triceps Extension':'Triceps Extension (Barbell)', 'Barbell One Leg Squat':'Squat (Barbell)', 'Barbell Preacher Curl':'Preacher Curl (Barbell)', 'Barbell Reverse Curl':'Reverse Curl (Barbell)', 'Barbell Reverse Preacher Curls':'Preacher Curl (Barbell)', 'Barbell Seated Palms Up Wrist Curl':'Bicep Curl (Barbell)', 'Barbell Shoulder Press':'Shoulder Press (Barbell)', 'Barbell Shrug':'Shrug (Barbell)', 'Barbell Squat':'Squat (Barbell)', 'Barbell Standing Calf Raise':'Standing Calf Raise (Barbell)', 'Barbell Standing Wide Grip Biceps Curl':'Bicep Curl (Barbell)', 'Barbell Step Ups':'Step-up', 'Barbell Sumo Deadlift':'Sumo Deadlift (Barbell)', 'Barbell Triceps Extension':'Triceps Extension (Barbell)', 'Bench Dip':'Bench Dip', 'Bench Press Machine':'Bench Press (Smith Machine)', 'Bodyweight Standing Calf Raise':'Standing Calf Raise (Bodyweight)', 'Bridge':'Single Leg Bridge', 'Cable Close Grip Curl':'Bicep Curl (Cable)', 'Cable Cross Over':'Cable Crossover', 'Cable Elevated Rows':'Seated Row (Cable)', 'Cable Front Raise':'Front Raise (Cable)', 'Cable Inner Chest Crossover ':'Cable Crossover', 'Cable Inner Chest Press':'Bench Press (Cable)', 'Cable Lower Chest Raise':'Chest Raise (Cable)', 'Cable Mid Chest Crossovers':'Cable Crossover', 'Cable One Arm Lat Pulldown':'Lat Pulldown (Single Arm)', 'Cable Reverse Grip Triceps Pushdown':'Triceps Pushdown (Cable - Straight Bar)', 'Cable Rope Face Pull':'Face Pull (Cable)', 'Cable Rope Hammer Curls':'Hammer Curl (Cable)', 'Cable Rope Lat Pull Down':'Lat Pulldown (Cable)', 'Cable Rope Overhead Triceps Extension':'Triceps Extension (Cable)', 'Cable Rope Triceps Pushdown':'Triceps Pushdown (Cable - Straight Bar)', 'Cable Seated Row':'Seated Row (Cable)', 'Cable Standing Deltoid Raise':'Lateral Raise (Cable)', 'Cable Straight Arm Push Down':'Triceps Pushdown (Cable - Straight Bar)', 'Cable Triceps Pushdown':'Triceps Pushdown (Cable - Straight Bar)', 'Chin Up':'Chin Up', 'Close Grip Front Lat Pulldown':'Lat Pulldown (Machine)', 'Close Hand Pushup':'Push Up', 'Crunches':'Crunch', 'Crunches with Legs on an Exercise Ball':'Crunch', 'Dip':'Bench Dip', 'Dumbbell Alternate Bicep Curl':'Bicep Curl (Dumbbell)', 'Dumbbell Alternate Hammer Curl':'Hammer Curl (Dumbbell)', 'Dumbbell Alternate Incline Curl':'Incline Curl (Dumbbell)', 'Dumbbell Alternate Seated Curl':'Bicep Curl (Dumbbell)', 'Dumbbell Bench Press':'Bench Press (Dumbbell)', 'Dumbbell Bent Arm Pullover':'Pullover (Dumbbell)', 'Dumbbell Bent Over Reverse Fly':'Reverse Fly (Dumbbell)', 'Dumbbell Concentration Curls':'Concentration Curl (Dumbbell)', 'Dumbbell Deadlift':'Deadlift (Dumbbell)', 'Dumbbell Decline Bench Press':'Decline Bench Press (Dumbbell)', 'Dumbbell Fly':'Chest Fly (Dumbbell)', 'Dumbbell Front Raise':'Front Raise (Dumbbell)', 'Dumbbell Hammer Curl':'Hammer Curl (Dumbbell)', 'Dumbbell Hammer Curls':'Hammer Curl (Dumbbell)', 'Dumbbell Hamstring Curl':'Hammer Curl (Dumbbell)', 'Dumbbell Incline Bench Press':'Incline Bench Press (Dumbbell)', 'Dumbbell Incline Curl':'Incline Curl (Dumbbell)', 'Dumbbell Incline Fly':'Incline Chest Fly (Dumbbell)', 'Dumbbell Lateral Raise':'Lateral Raise (Dumbbell)', 'Dumbbell Lying Supine Two Arm Triceps Extension':'Triceps Extension (Dumbbell)', 'Dumbbell One Arm Preacher Curl':'Preacher Curl (Dumbbell)', 'Dumbbell One Arm Row':'Bent Over One Arm Row (Dumbbell)', 'Dumbbell One-Arm Row':'Bent Over One Arm Row (Dumbbell)', 'Dumbbell Palms Down Wrist Curl':'Seated Palms Up Wrist Curl (Dumbbell)', 'Dumbbell Palms In Bench Press':'Bench Press (Dumbbell)', 'Dumbbell Palms Up Wrist Curl':'Seated Palms Up Wrist Curl (Dumbbell)', 'Dumbbell Reverse Preacher Curl':'Reverse Curl (Dumbbell)', 'Dumbbell Seated Triceps Press':'Triceps Extension (Dumbbell)', 'Dumbbell Shoulder Press':'Arnold Press (Dumbbell)', 'Dumbbell Side Bend':'Side Bend (Dumbbell)', 'Dumbbell Standing Press':'Arnold Press (Dumbbell)', 'Dumbbell Standing Triceps Extension':'Triceps Extension (Dumbbell)', 'Dumbbell Straight Arm Pullover':'Pullover (Dumbbell)', 'Dumbbell Tricep Kickback':'Triceps Extension (Dumbbell)', 'Dumbell thruster':'Thruster (Kettlebell)', 'Dynamic plank':'Plank', 'EZ Bar Close Grip Curl':'Bicep Curl (Barbell)', 'EZ Bar Curl':'Bicep Curl (Barbell)', 'EZ Bar Tricep Extension':'Triceps Extension (Barbell)', 'EZ Bar Triceps Extension':'Triceps Extension (Barbell)', 'Glute Kickback':'Glute Kickback (Machine)', 'Glute Kickback ':'Glute Kickback (Machine)', 'Hack Squat':'Squat (Bodyweight)', 'Hanging Knee Raise':'Hanging Knee Raise', 'Hanging Leg Raise':'Hanging Leg Raise', 'Hollow Position':'V Up', 'Hyperextensions - Back Extensions':'Back Extension', 'Indoor Cycling':'Cycling (Indoor)', 'Inverted Row':'Inverted Row (Bodyweight)', 'Jackknife Sit up':'Jackknife Sit Up', 'Jackknife Sit-Up':'Jackknife Sit Up', 'Knee Hip Raise On Parallel Bars':'Hanging Knee Raise', 'Kneeling Squat':'Squat (Bodyweight)', 'Leg Extension':'Leg Extension (Machine)', 'Leg Extensions':'Leg Extension (Machine)', 'Leg Press':'Leg Press', 'Leg Raise':'Flat Leg Raise', 'Lying Leg Curls':'Lying Leg Curl (Machine)', 'Machine Ab Crunch':'Crunch (Machine)', 'Machine Back Extension':'Back Extension (Machine)', 'Machine Fly':'Chest Fly', 'Machine Inner Chest Press':'Chest Press (Machine)', 'Machine Shoulder Press':'Shoulder Press (Machine)', 'Mountain Climbers':'Mountain Climber', 'Plank':'Plank', 'Prisoner Squat':'Squat (Bodyweight)', 'Prone Leg Curls':'Lying Leg Curl (Machine)', 'Push Up':'Push Up', 'Reverse Crunch':'Reverse Crunch', 'Seated Calf Raise':'Seated Calf Raise (Machine)', 'Seated Leg Curl':'Seated Leg Curl (Machine)', 'Seated Machine Row':'Seated Row (Machine)', 'Side Bridge':'Single Leg Bridge', 'Side Jackknife':'Jackknife Sit Up', 'Single Bench Dip':'Bench Dip', 'Sit Up':'Sit Up', 'Smith Machine Leg Press':'Leg Press', 'Smith Machine Lunge':'Lunge (Barbell)', 'Smith Machine Overhead Shoulder Press':'Overhead Press (Smith Machine)', 'Smith Machine Reverse Calf Raises':'Standing Calf Raise (Smith Machine)', 'Smith Machine Shrug':'Shrug (Smith Machine)', 'Smith Machine Squat':'Squat (Smith Machine)', 'Smith Machine Upright Row':'Upright Row (Barbell)', 'Stationary Bike':'Cycling (Indoor)', 'Superman':'Superman', 'T Bar Row':'T Bar Row', 'Treadmill Running':'Running (Treadmill)', 'Weight Plate Front Raise':'Front Raise (Plate)', 'Weight Plate High Front Raise':'Front Raise (Plate)', 'Weight Plate Rotation':'Weighted Russian Twist', 'Weight Plate Russian Twist':'Weighted Russian Twist', 'Weight Plate Twist':'Weighted Russian Twist', 'Weighted Glute Kickback':'Glute Kickback (Machine)', 'Wide Grip Lat Pulldown':'Lat Pulldown (Machine)', 'Wide Grip Pulldown Behind The Neck':'Lat Pulldown (Machine)', 'Wide Grip Pulldown Behind the Neck':'Lat Pulldown (Machine)', 'Wide Hand Pushup':'Push Up'}
-    try:
-        return alternative_exercisename_list.get(exercise_name)
-    except ValueError:
-        print('FATAL ERROR! -> ValueError: ' + exercise_name)
-        return exercise_name
+    @property
+    def duration_s(self) -> int:
+        return int(to_float(self.meta.get('Total Duration (seconds)')))
 
-def build_exercise(row, reader_headers, set_order, set_data):
-    date = convert_date(row[reader_headers[7]])
-    exercise_name = convert_exercise_name(row[reader_headers[9]])
-    set_components = set_data.split('x')
 
-    if exercise_name in ('Flat Leg Raise', 'Hip Thrust (Bodyweight)'):
-        return build_bweight_exercise(date, exercise_name, set_components, set_order)
+def to_float(value) -> float:
+    if value is None or (isinstance(value, str) and value.strip() in ('', 'N/A')):
+        return 0.0
+    return float(value)
 
-    if exercise_name in ('Cycling (Indoor)', 'Plank', 'Running (Treadmill)'):
-        return build_cardio_exercise(date, exercise_name, set_components, set_order)
 
-    if len(set_components) > 1 and set_components[0] != '0':
-        return build_weight_exercise(date, exercise_name, set_components, set_order)
-    
-    if len(set_components) > 1:
-        return build_bweight_exercise(date, exercise_name, set_components, set_order)
-    
-    return build_cardio_exercise(date, exercise_name, set_components, set_order)
-    
-def iterate_jefit_csv(reader, reader_headers):
-    for row in reader:
-        sets = row[reader_headers[4]].split(',')
-        set_order = 0
-        for i, set_data in enumerate(sets):
-            if set_data != '0x0':
-                set_order += 1
-                yield build_exercise(row, reader_headers, set_order, set_data)
+def is_blank(value) -> bool:
+    return value is None or (isinstance(value, str) and value.strip() == '')
 
-def process_jefit_unfiltered_file(jefit_filename, output_header, output_filename):
-    with open(jefit_filename, mode='r') as jefit_csv, open(output_filename, mode='w', newline='') as output_csv:
-        jefit_reader = csv.DictReader(jefit_csv, delimiter=',')
-        jefit_reader_headers = jefit_reader.fieldnames
-        writer = csv.DictWriter(output_csv, fieldnames=output_header, delimiter=';')
-        writer.writeheader()
-        for line in iterate_jefit_csv(jefit_reader, jefit_reader_headers):
-            writer.writerow(line)
 
-def append_to_file(strong_filename, output_header, output_filename):
-    with open(strong_filename, mode='r') as input_csv:
-        with open(output_filename, mode='a', newline='') as output_csv:
-            reader = csv.DictReader(input_csv, delimiter=';')
-            writer = csv.DictWriter(output_csv, fieldnames=output_header, delimiter=';')
-            for line in reader:
-                writer.writerow(line)
+def text(value) -> str:
+    return '' if value is None else str(value).strip()
 
-jefit_filename = 'jefitInput.csv'
-strong_filename = 'strongInput.csv'
-output_filename = 'output.csv'
 
-output_header = ['Date', 'Workout Name', 'Exercise Name', 'Set Order', 'Weight', 'Weight Unit', 'Reps', 'RPE', 'Distance', 'Distance Unit', 'Seconds', 'Notes', 'Workout Notes', 'Workout Duration']
+def parse_motra(path: str | Path) -> list[Workout]:
+    """Parse the stacked per-workout blocks of a Motra export, keyed on labels."""
+    import openpyxl
 
-process_jefit_unfiltered_file(jefit_filename, output_header, output_filename)
+    wb = openpyxl.load_workbook(path, read_only=False, data_only=True)
+    ws = wb.worksheets[0]
+    workouts: list[Workout] = []
+    current: Workout | None = None
+    in_sets = False
+    zone_header: list | None = None
+    prev_a = None
 
-append_to_file(strong_filename, output_header, output_filename)
+    for row_no, row in enumerate(ws.iter_rows(values_only=True), start=1):
+        row = list(row) + [None] * (9 - len(row))
+        a = row[0]
+
+        if a == 'Workout Start':
+            if current is not None and not current.last_row:
+                current.last_row = row_no - 2
+            current = Workout(index=len(workouts) + 1, first_row=row_no - 1,
+                              title=text(prev_a), start=text(row[1]))
+            workouts.append(current)
+            in_sets = False
+            zone_header = None
+        elif current is None:
+            pass
+        elif in_sets:
+            if is_blank(a):
+                in_sets = False
+                current.last_row = row_no
+            else:
+                current.sets.append(Set(
+                    row=row_no, exercise=text(a), weight=to_float(row[1]), reps=to_float(row[2]),
+                    seconds=to_float(row[3]), distance_m=to_float(row[4]), rest=to_float(row[5]),
+                    note=text(row[8])))
+                current.last_row = row_no
+        elif (a, row[1]) == SET_HEADER_FIRST:
+            in_sets = True
+        elif a == 'Zone 1':
+            zone_header = [text(v) for v in row if not is_blank(v)]
+        elif zone_header is not None:
+            current.hr_zones = list(zip(zone_header, [text(v) for v in row[:len(zone_header)]]))
+            zone_header = None
+        elif not is_blank(a) and row[1] is not None:
+            current.meta[text(a)] = row[1]
+        prev_a = a
+
+    return workouts
+
+
+# --------------------------------------------------------------------------- selection
+
+def parse_ranges(spec: str) -> list[tuple[int, int]]:
+    ranges = []
+    for part in spec.split(','):
+        part = part.strip()
+        if not part:
+            continue
+        lo, _, hi = part.partition('-')
+        lo_i = int(lo)
+        hi_i = int(hi) if hi else lo_i
+        if hi_i < lo_i:
+            raise ValueError(f'invalid range "{part}"')
+        ranges.append((lo_i, hi_i))
+    if not ranges:
+        raise ValueError('empty --rows value')
+    return ranges
+
+
+def select_workouts(workouts: list[Workout], ranges: list[tuple[int, int]] | None) -> list[Workout]:
+    """Keep every workout whose row span overlaps one of the ranges (whole workouts only)."""
+    if not ranges:
+        return workouts
+    return [w for w in workouts if any(lo <= w.last_row and hi >= w.first_row for lo, hi in ranges)]
+
+
+# --------------------------------------------------------------------------- exercise map
+
+def load_map(path: str | Path) -> dict[str, tuple[str, str]]:
+    """Return {motra_name: (strong_name, confidence)}. Missing file -> empty map."""
+    path = Path(path)
+    if not path.exists():
+        return {}
+    with path.open(newline='', encoding='utf-8') as f:
+        return {r['motra_name']: ((r.get('strong_name') or '').strip(), (r.get('confidence') or '').strip())
+                for r in csv.DictReader(f) if r.get('motra_name')}
+
+
+def resolve_name(motra_name: str, mapping: dict) -> str:
+    target, confidence = mapping.get(motra_name, ('', ''))
+    if not target or confidence == 'keep':
+        return motra_name
+    return target
+
+
+def check_map_targets(mapping: dict) -> list[str]:
+    """Flag targets whose confidence does not match the reference lists in exerciseList.py."""
+    issues = []
+    for motra, (target, conf) in mapping.items():
+        if conf in ('high', 'medium') and target not in strong_exercises:
+            issues.append(f'{motra!r} -> {target!r} is "{conf}" but not in strong_exercises')
+        if conf == 'outside-list' and target not in strong_extra_exercises:
+            issues.append(f'{motra!r} -> {target!r} is "outside-list" but not in strong_extra_exercises')
+        if conf == 'hevy' and target not in hevy_exercises:
+            issues.append(f'{motra!r} -> {target!r} is "hevy" but not in hevy_exercises')
+    return issues
+
+
+def write_map(path: Path, names: list[str], existing: dict) -> tuple[int, int]:
+    """Write the map: keep existing rows (with notes), append new names for review."""
+    old_rows = []
+    if path.exists():
+        with path.open(newline='', encoding='utf-8') as f:
+            old_rows = list(csv.DictReader(f))
+    known = {r['motra_name'] for r in old_rows}
+    new_rows = [{'motra_name': n, 'strong_name': '', 'confidence': 'review',
+                 'note': 'new name: fill in strong_name or set confidence to keep'}
+                for n in names if n not in known]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('w', newline='', encoding='utf-8') as f:
+        w = csv.DictWriter(f, fieldnames=MAP_HEADER, lineterminator='\n')
+        w.writeheader()
+        w.writerows({k: r.get(k, '') for k in MAP_HEADER} for r in old_rows + new_rows)
+    return len(old_rows), len(new_rows)
+
+
+# --------------------------------------------------------------------------- Strong rows
+
+def format_duration(seconds: float) -> str:
+    minutes = max(1, round(seconds / 60))
+    h, m = divmod(minutes, 60)
+    if h and m:
+        return f'{h}h {m}m'
+    return f'{h}h' if h else f'{m}m'
+
+
+def format_number(value: float) -> str:
+    return repr(float(value))
+
+
+def workout_notes(w: Workout) -> str:
+    parts = []
+    effort = w.meta.get('Effort')
+    if effort is not None and text(effort) not in ('', 'N/A'):
+        parts.append(f'Effort {text(effort)}/10')
+    calories = w.meta.get('Burned Calories')
+    if calories is not None and text(calories) != '':
+        parts.append(f'{text(calories)} kcal')
+    tvl = w.meta.get('Total TVL (kgs)')
+    if tvl is not None and text(tvl) != '':
+        parts.append(f'TVL {text(tvl)} kg')
+    if w.hr_zones:
+        zones = ', '.join(f'{z.replace("Zone ", "Z")} {v}' for z, v in w.hr_zones)
+        parts.append(f'HR {zones}')
+    return ('Motra: ' + ' · '.join(parts)) if parts else ''
+
+
+def build_rows(w: Workout, mapping: dict, distance_unit: str, include_workout_notes: bool) -> list[list]:
+    duration = format_duration(w.duration_s)
+    notes = workout_notes(w) if include_workout_notes else ''
+    order = Counter()
+    rows = []
+    for s in w.sets:
+        name = resolve_name(s.exercise, mapping)
+        order[name] += 1
+        distance = s.distance_m / 1000 if distance_unit == 'km' else s.distance_m
+        rows.append([w.start, w.title, duration, name, order[name], s.weight, s.reps,
+                     distance, s.seconds, s.note, notes, ''])
+    return rows
+
+
+def quote(value: str) -> str:
+    return '"' + value.replace('"', '""') + '"'
+
+
+def format_row(row: list) -> str:
+    """Match the quoting of a real Strong export: text quoted, date/duration/numbers bare."""
+    date, title, duration, name, order, weight, reps, distance, seconds, note, wnotes, rpe = row
+    return ','.join([
+        date, quote(title), duration, quote(name), str(order), format_number(weight),
+        format_number(reps), format_number(distance) if distance else '0', format_number(seconds),
+        quote(note), quote(wnotes), rpe,
+    ])
+
+
+def write_strong_csv(path: Path, rows: list[list]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('w', encoding='utf-8', newline='') as f:
+        f.write(','.join(STRONG_HEADER) + '\n')
+        for row in rows:
+            f.write(format_row(row) + '\n')
+
+
+# --------------------------------------------------------------------------- reports
+
+def print_workout_list(workouts: list[Workout]) -> None:
+    print(f'{"#":>4}  {"rows":>11}  {"start":19}  {"sets":>4}  {"dur":>7}  title')
+    for w in workouts:
+        span = f'{w.first_row}-{w.last_row}'
+        print(f'{w.index:>4}  {span:>11}  {w.start:19}  {len(w.sets):>4}  '
+              f'{format_duration(w.duration_s):>7}  {w.title}')
+    print(f'\n{len(workouts)} workouts, {sum(len(w.sets) for w in workouts)} sets')
+
+
+def print_exercise_list(workouts: list[Workout], mapping: dict) -> None:
+    counts = Counter(s.exercise for w in workouts for s in w.sets)
+    width = max(len(n) for n in counts)
+    for name in sorted(counts, key=str.lower):
+        target, conf = mapping.get(name, ('', 'UNMAPPED'))
+        shown = resolve_name(name, mapping)
+        arrow = f'-> {shown}' if shown != name else '(kept)'
+        print(f'{name:<{width}}  {counts[name]:>4}  {conf or "?":<12}  {arrow}')
+    print(f'\n{len(counts)} distinct exercise names')
+
+
+def validate(workouts: list[Workout], rows_written: int, mapping: dict, keep_names: bool,
+             verbose: bool) -> list[str]:
+    warnings = []
+    tvl_diffs = []
+    for w in workouts:
+        expected = int(to_float(w.meta.get('Total Sets')))
+        if expected != len(w.sets):
+            warnings.append(f'workout #{w.index} (row {w.first_row}): {len(w.sets)} sets, '
+                            f'Motra says Total Sets = {expected}')
+        tvl = to_float(w.meta.get('Total TVL (kgs)'))
+        volume = sum(s.weight * s.reps for s in w.sets)
+        if abs(volume - tvl) > 0.5:
+            tvl_diffs.append(f'workout #{w.index} (row {w.first_row}): weight x reps = {volume:g} kg, '
+                             f'Motra TVL = {tvl:g} kg')
+    empty = [w for w in workouts if not w.sets]
+    if empty:
+        print(f'  skipped {len(empty)} workouts with no sets (rows '
+              + ', '.join(str(w.first_row) for w in empty) + ')')
+    print(f'  set counts: {len(workouts) - len([x for x in warnings if "Total Sets" in x])}'
+          f' of {len(workouts)} workouts match Motra\'s Total Sets')
+    # Motra's TVL counts dumbbell exercises per hand and handles assisted (negative) weight its own
+    # way, so a difference here is expected and does not mean data was lost.
+    print(f'  volume (info only): {len(workouts) - len(tvl_diffs)} of {len(workouts)} workouts equal '
+          f'Motra TVL; Motra counts dumbbells per hand' + ('' if verbose else ' (--verbose for details)'))
+    if verbose:
+        for d in tvl_diffs:
+            print(f'    {d}')
+    names = {s.exercise for w in workouts for s in w.sets}
+    if keep_names:
+        print('  exercise names: all kept as Motra names (--keep-motra-names)')
+    else:
+        mapped = {n for n in names if resolve_name(n, mapping) != n}
+        print(f'  exercise names: {len(mapped)} mapped to Strong names, {len(names) - len(mapped)} kept')
+    print(f'  {len(workouts) - len(empty)} workouts, {rows_written} sets written')
+    return warnings
+
+
+# --------------------------------------------------------------------------- CLI
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description='Convert a Motra .xlsx export to a Strong CSV (for Hevy import).')
+    p.add_argument('input', help='Motra export, e.g. motra-source/Motra_Workouts_Export_2026-12-01.xlsx')
+    p.add_argument('-o', '--output', default=DEFAULT_OUTPUT, help=f'output CSV (default: {DEFAULT_OUTPUT})')
+    p.add_argument('--rows', help='Excel row ranges to convert, e.g. "1-38,2756-2800". '
+                                  'Every workout touching a range is converted whole.')
+    p.add_argument('--list', action='store_true', help='list workouts with their row spans and exit')
+    p.add_argument('--list-exercises', action='store_true', help='list Motra exercise names and their mapping, then exit')
+    p.add_argument('--map', default=DEFAULT_MAP, help=f'exercise name map (default: {DEFAULT_MAP})')
+    p.add_argument('--init-map', action='store_true',
+                   help='write the exercise map from the workbook names and exit (needs --force if the map exists; '
+                        'existing rows are kept, new names are added for review)')
+    p.add_argument('--force', action='store_true', help='allow --init-map to rewrite an existing map')
+    p.add_argument('--keep-motra-names', action='store_true', help='ignore the map, keep Motra exercise names')
+    p.add_argument('--strict', action='store_true', help='fail if an exercise name is missing from the map')
+    p.add_argument('--distance-unit', choices=['km', 'm'], default='km', help='unit for the Distance column (default: km)')
+    p.add_argument('--no-workout-notes', action='store_true', help='leave Workout Notes empty')
+    p.add_argument('-v', '--verbose', action='store_true', help='list per-workout volume differences')
+    args = p.parse_args(argv)
+
+    workouts = parse_motra(args.input)
+    if not workouts:
+        print('No workouts found. Is this a Motra export?', file=sys.stderr)
+        return 1
+
+    if args.rows:
+        try:
+            ranges = parse_ranges(args.rows)
+        except ValueError as e:
+            p.error(f'--rows: {e}')
+        workouts = select_workouts(workouts, ranges)
+        if not workouts:
+            print(f'No workouts overlap rows {args.rows}. Use --list to see row spans.', file=sys.stderr)
+            return 1
+
+    mapping = {} if args.keep_motra_names else load_map(args.map)
+
+    if args.list:
+        print_workout_list(workouts)
+        return 0
+    if args.list_exercises:
+        print_exercise_list(workouts, mapping)
+        return 0
+    if args.init_map:
+        map_path = Path(args.map)
+        if map_path.exists() and not args.force:
+            print(f'{map_path} exists. Use --force to add new names to it (existing rows are kept).', file=sys.stderr)
+            return 1
+        names = sorted({s.exercise for w in workouts for s in w.sets}, key=str.lower)
+        kept, added = write_map(map_path, names, mapping)
+        print(f'{map_path}: kept {kept} rows, added {added} new names for review')
+        return 0
+
+    if not args.keep_motra_names:
+        if not Path(args.map).exists():
+            print(f'warning: {args.map} not found, keeping all Motra names', file=sys.stderr)
+        for issue in check_map_targets(mapping):
+            print(f'warning: map: {issue}', file=sys.stderr)
+        unmapped = sorted({s.exercise for w in workouts for s in w.sets} - set(mapping))
+        if unmapped and mapping:
+            print(f'warning: {len(unmapped)} exercise names not in {args.map} (kept as is): '
+                  + '; '.join(unmapped), file=sys.stderr)
+            if args.strict:
+                return 1
+
+    rows = [r for w in workouts for r in build_rows(w, mapping, args.distance_unit, not args.no_workout_notes)]
+    out = Path(args.output)
+    write_strong_csv(out, rows)
+    print(f'Wrote {out}')
+    for warning in validate(workouts, len(rows), mapping, args.keep_motra_names, args.verbose):
+        print(f'  warning: {warning}')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
