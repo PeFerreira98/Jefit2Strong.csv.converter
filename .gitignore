@@ -165,5 +165,6 @@ plans/
 # Personal workout data (never commit)
 motra-source/
 output/
+hevy-export/
 *.xlsx
 .DS_Store

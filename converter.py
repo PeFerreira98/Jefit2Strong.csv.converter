@@ -15,7 +15,9 @@ import csv
 import sys
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from exerciseList import hevy_exercises, strong_exercises, strong_extra_exercises
 
@@ -23,7 +25,7 @@ STRONG_HEADER = ['Date', 'Workout Name', 'Duration', 'Exercise Name', 'Set Order
                  'Reps', 'Distance', 'Seconds', 'Notes', 'Workout Notes', 'RPE']
 MAP_HEADER = ['motra_name', 'strong_name', 'confidence', 'note']
 SET_HEADER_FIRST = ('Exercise', 'Weight (kgs)')
-DEFAULT_OUTPUT = 'output/strong_workouts.csv'
+DEFAULT_OUTPUT = 'output/motra-converted-to-hevy.strong.csv'
 DEFAULT_MAP = 'exercise_map.csv'
 
 
@@ -217,7 +219,7 @@ def workout_notes(w: Workout) -> str:
     if effort is not None and text(effort) not in ('', 'N/A'):
         parts.append(f'Effort {text(effort)}/10')
     calories = w.meta.get('Burned Calories')
-    if calories is not None and text(calories) != '':
+    if calories is not None and text(calories) not in ('', 'N/A'):
         parts.append(f'{text(calories)} kcal')
     tvl = w.meta.get('Total TVL (kgs)')
     if tvl is not None and text(tvl) != '':
@@ -228,18 +230,79 @@ def workout_notes(w: Workout) -> str:
     return ('Motra: ' + ' · '.join(parts)) if parts else ''
 
 
-def build_rows(w: Workout, mapping: dict, distance_unit: str, include_workout_notes: bool) -> list[list]:
+def to_utc(local_start: str, tz: ZoneInfo | None) -> str:
+    """Hevy reads the Strong Date as UTC (diagnostic T9, 2026-12-05). Motra writes local time."""
+    dt = datetime.strptime(local_start, '%Y-%m-%d %H:%M:%S')
+    dt = dt.replace(tzinfo=tz) if tz else dt.astimezone()  # naive -> system local time zone
+    return dt.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
+
+
+def strong_set(s: Set) -> tuple[float, float, float, float, tuple[str, str] | None]:
+    """Reshape a Motra set into one Strong can express: one exercise type per set.
+
+    Returns (weight, reps, distance_m, seconds, extra) where extra is (label, value)
+    for data moved into the exercise note. Rules come from the Hevy imports of 2026-12:
+    - reps + seconds: Hevy drops the set. Motra's set duration is dropped (it stays in the .xlsx).
+    - weight + distance (carries): Hevy drops the set. Written as weight x 1 rep, distance in the note.
+    - weight + seconds, no reps (Arm Ergometer level): Hevy drops the set. Time kept, level in the note.
+    - negative weight (Motra's machine assistance): written positive, as Hevy's assisted exercises expect.
+    """
+    weight, reps, distance, seconds = s.weight, s.reps, s.distance_m, s.seconds
+    extra = None
+    if reps > 0:
+        seconds = 0.0
+    if distance > 0 and weight != 0:
+        extra = ('distance per set', f'{distance:g} m')
+        reps, distance, seconds = (reps or 1.0), 0.0, 0.0
+    elif seconds > 0 and weight != 0 and reps == 0:
+        extra = ('weight/level per set', f'{weight:g}')
+        weight = 0.0
+    return abs(weight), reps, distance, seconds, extra
+
+
+def exercise_runs(sets: list[Set]) -> list[list[Set]]:
+    """Consecutive sets of the same exercise. Hevy shows each run as one exercise block."""
+    runs: list[list[Set]] = []
+    for s in sets:
+        if runs and runs[-1][0].exercise == s.exercise:
+            runs[-1].append(s)
+        else:
+            runs.append([s])
+    return runs
+
+
+def build_rows(w: Workout, mapping: dict, distance_unit: str, include_workout_notes: bool,
+               tz: ZoneInfo | None) -> list[list]:
+    date = to_utc(w.start, tz)
     duration = format_duration(w.duration_s)
     notes = workout_notes(w) if include_workout_notes else ''
     order = Counter()
     rows = []
-    for s in w.sets:
-        name = resolve_name(s.exercise, mapping)
-        order[name] += 1
-        distance = s.distance_m / 1000 if distance_unit == 'km' else s.distance_m
-        rows.append([w.start, w.title, duration, name, order[name], s.weight, s.reps,
-                     distance, s.seconds, s.note, notes, ''])
+    for run in exercise_runs(w.sets):
+        reshaped = [strong_set(s) for s in run]
+        # Hevy keeps one note per exercise block: the first set's. Motra puts its notes there too.
+        extras = [e for *_, e in reshaped if e]
+        first_note = run[0].note
+        if extras:
+            label = extras[0][0]
+            first_note = '\n'.join(filter(None, [first_note, f'Motra {label}: ' + ', '.join(v for _, v in extras)]))
+        for i, (s, (weight, reps, distance, seconds, _)) in enumerate(zip(run, reshaped)):
+            name = resolve_name(s.exercise, mapping)
+            order[name] += 1
+            distance = distance / 1000 if distance_unit == 'km' else distance
+            rows.append([date, w.title, duration, name, order[name], weight, reps,
+                         distance, seconds, first_note if i == 0 else s.note, notes, ''])
     return rows
+
+
+def unsupported_rows(rows: list[list]) -> int:
+    """Rows a real Strong export never contains (and Hevy drops). Should be 0."""
+    bad = 0
+    for _, _, _, _, _, weight, reps, distance, seconds, *_ in rows:
+        if (reps > 0 and seconds > 0) or (distance > 0 and weight != 0) or \
+                (seconds > 0 and weight != 0 and reps == 0) or weight < 0:
+            bad += 1
+    return bad
 
 
 def quote(value: str) -> str:
@@ -342,6 +405,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument('--strict', action='store_true', help='fail if an exercise name is missing from the map')
     p.add_argument('--distance-unit', choices=['km', 'm'], default='km', help='unit for the Distance column (default: km)')
     p.add_argument('--no-workout-notes', action='store_true', help='leave Workout Notes empty')
+    p.add_argument('--timezone', help='time zone of the Motra times, e.g. Asia/Manila '
+                                      '(default: this computer\'s time zone). Dates are written in UTC.')
     p.add_argument('-v', '--verbose', action='store_true', help='list per-workout volume differences')
     args = p.parse_args(argv)
 
@@ -390,10 +455,16 @@ def main(argv: list[str] | None = None) -> int:
             if args.strict:
                 return 1
 
-    rows = [r for w in workouts for r in build_rows(w, mapping, args.distance_unit, not args.no_workout_notes)]
+    tz = ZoneInfo(args.timezone) if args.timezone else None
+    tz_name = args.timezone or datetime.now().astimezone().strftime('this computer: %Z, UTC%z')
+    rows = [r for w in workouts
+            for r in build_rows(w, mapping, args.distance_unit, not args.no_workout_notes, tz)]
     out = Path(args.output)
     write_strong_csv(out, rows)
     print(f'Wrote {out}')
+    print(f'  times: Motra local time ({tz_name}) written as UTC')
+    if bad := unsupported_rows(rows):
+        print(f'  warning: {bad} rows have a combination Hevy drops (see strong_set)')
     for warning in validate(workouts, len(rows), mapping, args.keep_motra_names, args.verbose):
         print(f'  warning: {warning}')
     return 0

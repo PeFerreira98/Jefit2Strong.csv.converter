@@ -12,9 +12,36 @@ strong_exercises = ['Back Extension', 'Back Extension (Machine)', 'Bench Dip', '
 
 strong_extra_exercises = ['Cable Crunch', 'Concentration Curl (Dumbbell)', 'Deadlift (Dumbbell)', 'Elliptical Machine', 'Glute Kickback (Machine)', 'Goblet Squat (Kettlebell)', 'Hack Squat', 'Incline Curl (Dumbbell)', 'Lateral Raise (Cable)', 'Lateral Raise (Machine)', 'Lunge (Bodyweight)', 'Lying Leg Curl (Machine)', 'Overhead Press (Barbell)', 'Overhead Press (Smith Machine)', 'Preacher Curl (Dumbbell)', 'Preacher Curl (Machine)', 'Rowing (Machine)', 'Seated Calf Raise (Machine)', 'Shrug (Dumbbell)', 'Squat (Dumbbell)', 'Torso Rotation (Machine)', 'Triceps Extension (Cable)', 'Walking']
 
-# Hevy library names (seen in the Hevy app, equipment filter "Suspension"). Map rows with
-# confidence "hevy" must target one of these. Hevy matches them to its own exercises on import.
-hevy_exercises = ['Bicep Curl (Suspension)', 'Chest Fly (Suspension)', 'Front Raise (Suspension)', 'Jack Knife (Suspension)', 'Low Row (Suspension)', 'Squat (Suspension)', 'Triceps Extension (Suspension)']
+# Hevy library names. Map rows with confidence "hevy" must target one of these.
+# Sources: Hevy app (equipment filter "Suspension"), Hevy exercise search, and the
+# diagnostic import of 2026-12-05 (T7, T8: imported as library exercises, not custom).
+hevy_exercises = ['Bicep Curl (Suspension)', 'Chest Fly (Suspension)', 'Dumbbell Step Up', 'Front Raise (Suspension)', 'Glute Bridge', 'Jack Knife (Suspension)', 'Low Row (Suspension)', 'Reverse Plank', 'Squat (Suspension)', 'Triceps Dip (Assisted)', 'Triceps Extension (Suspension)']
+
+# Strong names Hevy recognised and renamed to its own on import (verified: Hevy export of the
+# 2026-12-01 import, compared with tools/compare_hevy.py). Strong name -> Hevy name.
+hevy_renames = {
+    'Bent Over One Arm Row (Dumbbell)': 'Dumbbell Row',
+    'Chest Fly': 'Chest Fly (Machine)',
+    'Concentration Curl (Dumbbell)': 'Concentration Curl',
+    'Cycling (Indoor)': 'Spinning',
+    'Elliptical Machine': 'Elliptical Trainer',
+    'Face Pull (Cable)': 'Face Pull',
+    'Goblet Squat (Kettlebell)': 'Kettlebell Goblet Squat',
+    'Hack Squat': 'Hack Squat (Machine)',
+    'Hip Abductor (Machine)': 'Hip Abduction (Machine)',
+    'Hip Adductor (Machine)': 'Hip Adduction (Machine)',
+    'Incline Curl (Dumbbell)': 'Seated Incline Curl (Dumbbell)',
+    'Incline Row (Dumbbell)': 'Chest Supported Incline Row (Dumbbell)',
+    'Leg Press': 'Leg Press (Machine)',
+    'Lunge (Bodyweight)': 'Lunge',
+    'Rowing (Machine)': 'Rowing Machine',
+    'Running (Treadmill)': 'Treadmill',
+    'Seated Calf Raise (Machine)': 'Seated Calf Raise',
+    'Seated Row (Cable)': 'Seated Cable Row - V Grip (Cable)',
+    'Shoulder Press (Machine)': 'Seated Shoulder Press (Machine)',
+    'Torso Rotation (Machine)': 'Torso Rotation',
+    'Triceps Pushdown (Cable - Straight Bar)': 'Triceps Pushdown',
+}
 
 
 def list_strong_exercises(strong_filename):

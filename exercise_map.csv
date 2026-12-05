@@ -49,7 +49,7 @@ Dumbbell Single-Arm Row,Bent Over One Arm Row (Dumbbell),high,
 Dumbbell Skull Crusher,Skullcrusher (Dumbbell),high,
 Dumbbell Squat,Squat (Dumbbell),outside-list,
 Dumbbell Standing Calf Raise,Standing Calf Raise (Dumbbell),high,
-Dumbbell Step-Up,,keep,no confirmed Strong name
+Dumbbell Step-Up,Dumbbell Step Up,hevy,Hevy library (verified in diagnostic T8)
 Dumbbell Suitcase Carry,,keep,no Strong equivalent
 EZ-Bar Bicep Curl,Bicep Curl (Barbell),medium,EZ-bar logged as barbell
 EZ-Bar Preacher Curl,Preacher Curl (Barbell),medium,EZ-bar logged as barbell
@@ -64,7 +64,7 @@ Lateral Lunge,,keep,no confirmed Strong name
 Leg / Hamstring Curl Seated,Seated Leg Curl (Machine),high,
 Machine Ab Crunch,Crunch (Machine),high,
 Machine Alternate Arm Curl,Bicep Curl (Machine),medium,alternating variant
-Machine Assisted Dip,,keep,assisted (negative) weight; check in pilot
+Machine Assisted Dip,Triceps Dip (Assisted),hevy,Hevy library (bodyweight_assisted); assist weight written positive (diagnostic T7)
 Machine Decline Bench Press,,keep,no confirmed Strong name
 Machine Fly (Pec Dec),Chest Fly,medium,Strong's Chest Fly without equipment
 Machine Glute Kickback,Glute Kickback (Machine),outside-list,
