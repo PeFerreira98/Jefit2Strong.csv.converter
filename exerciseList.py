@@ -1,16 +1,29 @@
-"""Reference lists of Strong exercise names used by exercise_map.csv.
+"""Reference lists of Strong and Hevy exercise names used by exercise_map.csv.
 
-strong_exercises comes from PeFerreira98/Jefit2Strong.csv.converter (exerciseList.py).
+strong_exercises is Strong's built-in library, read from exercise-master-lists/strong-exercises-list.csv
+(OCR of the Strong app's exercise picker, 2026-12-06; columns name, body_part).
 Map rows with confidence "high" or "medium" must target one of these names.
 
-strong_extra_exercises are well-known Strong library names outside that list.
-Map rows with confidence "outside-list" must target one of these. They are less
-certain: check them in the pilot import.
+strong_extra_exercises_old is the hand-made list that predates the library CSV. Nothing
+reads it any more; it is kept for reference only and can be deleted.
 """
 
-strong_exercises = ['Back Extension', 'Back Extension (Machine)', 'Bench Dip', 'Bench Press (Barbell)', 'Bench Press (Dumbbell)', 'Bent Over One Arm Row (Dumbbell)', 'Bent Over Row (Barbell)', 'Bicep Curl (Barbell)', 'Bicep Curl (Dumbbell)', 'Bicep Curl (Machine)', 'Cable Crossover', 'Calf Press on Leg Press', 'Calf Press on Seated Leg Press', 'Chest Fly', 'Chest Fly (Dumbbell)', 'Chest Press (Machine)', 'Chest Raise (cable) ', 'Cross Body Crunch', 'Crunch', 'Crunch (Machine)', 'Cycling (Indoor)', 'Deadlift (Barbell)', 'Decline Bench Press (Dumbbell)', 'Decline Crunch', 'Down Cable Crossover', 'Face Pull (Cable)', 'Flat Leg Raise', 'Front Raise (Barbell)', 'Front Raise (Dumbbell)', 'Hammer Curl (Cable)', 'Hammer Curl (Dumbbell)', 'Hip Abductor (Machine)', 'Hip Adductor (Machine)', 'Hip Thrust (Barbell)', 'Hip Thrust (Bodyweight)', 'Incline Bench Press (Barbell)', 'Incline Bench Press (Cable)', 'Incline Bench Press (Dumbbell)', 'Incline Chest Fly (Dumbbell)', 'Incline Row (Dumbbell)', 'Lat Pulldown (Cable)', 'Lat Pulldown (Machine)', 'Lat Pulldown (Single Arm)', 'Lateral Raise (Dumbbell)', 'Leg Extension (Machine)', 'Leg Press', 'Lunge (Dumbbell)', 'Overhead Press (Dumbbell)', 'Plank', 'Preacher Curl (Barbell)', 'Reverse Fly (Cable)', 'Reverse Fly (Dumbbell)', 'Reverse Fly (Machine)', 'Running (Treadmill)', 'Seated Leg Curl (Machine)', 'Seated Overhead Press (Barbell)', 'Seated Row (Cable)', 'Seated Row (Machine)', 'Shoulder Press (Machine)', 'Sit Up', 'Skullcrusher (Barbell)', 'Skullcrusher (Dumbbell)', 'Squat (Barbell)', 'Squat (Smith Machine)', 'Standing Calf Raise (Dumbbell)', 'Standing Calf Raise (Smith Machine)', 'Sumo Deadlift (Barbell)', 'T Bar Row', 'Thruster (Barbell)', 'Triceps Extension (Barbell)', 'Triceps Extension (Dumbbell)', 'Triceps Pushdown (Cable - Straight Bar)', 'Upper Cable Crossover', 'Upright Row (Barbell)', 'Weighted Russian Twist']
+import csv
+from pathlib import Path
 
-strong_extra_exercises = ['Cable Crunch', 'Concentration Curl (Dumbbell)', 'Deadlift (Dumbbell)', 'Elliptical Machine', 'Glute Kickback (Machine)', 'Goblet Squat (Kettlebell)', 'Hack Squat', 'Incline Curl (Dumbbell)', 'Lateral Raise (Cable)', 'Lateral Raise (Machine)', 'Lunge (Bodyweight)', 'Lying Leg Curl (Machine)', 'Overhead Press (Barbell)', 'Overhead Press (Smith Machine)', 'Preacher Curl (Dumbbell)', 'Preacher Curl (Machine)', 'Rowing (Machine)', 'Seated Calf Raise (Machine)', 'Shrug (Dumbbell)', 'Squat (Dumbbell)', 'Torso Rotation (Machine)', 'Triceps Extension (Cable)', 'Walking']
+STRONG_LIBRARY_CSV = Path(__file__).parent / 'exercise-master-lists' / 'strong-exercises-list.csv'
+
+
+def load_strong_library(path=STRONG_LIBRARY_CSV):
+    """Return {exercise name: body part} from the Strong library CSV."""
+    with open(path, newline='', encoding='utf-8') as f:
+        return {r['name']: r['body_part'] for r in csv.DictReader(f)}
+
+
+strong_library = load_strong_library()
+strong_exercises = list(strong_library)
+
+strong_extra_exercises_old = ['Cable Crunch', 'Concentration Curl (Dumbbell)', 'Deadlift (Dumbbell)', 'Elliptical Machine', 'Glute Kickback (Machine)', 'Goblet Squat (Kettlebell)', 'Hack Squat', 'Incline Curl (Dumbbell)', 'Lateral Raise (Cable)', 'Lateral Raise (Machine)', 'Lunge (Bodyweight)', 'Lying Leg Curl (Machine)', 'Overhead Press (Barbell)', 'Overhead Press (Smith Machine)', 'Preacher Curl (Dumbbell)', 'Preacher Curl (Machine)', 'Rowing (Machine)', 'Seated Calf Raise (Machine)', 'Shrug (Dumbbell)', 'Squat (Dumbbell)', 'Torso Rotation (Machine)', 'Triceps Extension (Cable)', 'Walking']
 
 # Hevy library names. Map rows with confidence "hevy" must target one of these.
 # Sources: Hevy app (equipment filter "Suspension"), Hevy exercise search, and the
@@ -46,7 +59,6 @@ hevy_renames = {
 
 def list_strong_exercises(strong_filename):
     """Print the distinct exercise names of a Strong CSV export."""
-    import csv
     with open(strong_filename, newline='', encoding='utf-8') as strong_csv:
         names = sorted({row['Exercise Name'] for row in csv.DictReader(strong_csv)})
     print(names)

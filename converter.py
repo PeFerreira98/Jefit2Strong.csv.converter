@@ -13,13 +13,14 @@ from __future__ import annotations
 import argparse
 import csv
 import sys
+import zipfile
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from exerciseList import hevy_exercises, strong_exercises, strong_extra_exercises
+from exerciseList import hevy_exercises, strong_exercises
 
 STRONG_HEADER = ['Date', 'Workout Name', 'Duration', 'Exercise Name', 'Set Order', 'Weight',
                  'Reps', 'Distance', 'Seconds', 'Notes', 'Workout Notes', 'RPE']
@@ -172,10 +173,8 @@ def check_map_targets(mapping: dict) -> list[str]:
     """Flag targets whose confidence does not match the reference lists in exerciseList.py."""
     issues = []
     for motra, (target, conf) in mapping.items():
-        if conf in ('high', 'medium') and target not in strong_exercises:
+        if conf in ('high', 'medium', 'outside-list') and target not in strong_exercises:
             issues.append(f'{motra!r} -> {target!r} is "{conf}" but not in strong_exercises')
-        if conf == 'outside-list' and target not in strong_extra_exercises:
-            issues.append(f'{motra!r} -> {target!r} is "outside-list" but not in strong_extra_exercises')
         if conf == 'hevy' and target not in hevy_exercises:
             issues.append(f'{motra!r} -> {target!r} is "hevy" but not in hevy_exercises')
     return issues
@@ -388,9 +387,35 @@ def validate(workouts: list[Workout], rows_written: int, mapping: dict, keep_nam
 
 # --------------------------------------------------------------------------- CLI
 
+def missing_file_message(path: str | Path, what: str, pattern: str = '*') -> str | None:
+    """Return a readable error if path is not an existing file, listing likely alternatives."""
+    path = Path(path)
+    if path.is_file():
+        return None
+    if path.is_dir():
+        return f'error: {what} {path} is a folder, not a file'
+    msg = f'error: {what} not found: {path}'
+    folder = path.parent
+    if not folder.is_dir():
+        return msg + f'\n  (the folder {folder}/ does not exist either)'
+    candidates = sorted(f.name for f in folder.glob(pattern) if f.is_file() and not f.name.startswith('~$'))
+    if candidates:
+        msg += f'\n  files in {folder}/:\n' + '\n'.join(f'    {c}' for c in candidates)
+    else:
+        msg += f'\n  (no {pattern} files in {folder}/)'
+    return msg
+
+
+def newest_xlsx(folder: Path) -> Path | None:
+    """Most recently modified .xlsx in folder (Excel lock files ~$... skipped), or None."""
+    files = [f for f in folder.glob('*.xlsx') if f.is_file() and not f.name.startswith('~$')]
+    return max(files, key=lambda f: f.stat().st_mtime, default=None)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description='Convert a Motra .xlsx export to a Strong CSV (for Hevy import).')
-    p.add_argument('input', help='Motra export, e.g. motra-source/Motra_Workouts_Export_2026-12-01.xlsx')
+    p.add_argument('input', help='Motra export, e.g. motra-source/Motra_Workouts_Export_2026-12-01.xlsx, '
+                                 'or a folder to use its newest .xlsx')
     p.add_argument('-o', '--output', default=DEFAULT_OUTPUT, help=f'output CSV (default: {DEFAULT_OUTPUT})')
     p.add_argument('--rows', help='Excel row ranges to convert, e.g. "1-38,2756-2800". '
                                   'Every workout touching a range is converted whole.')
@@ -410,7 +435,22 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument('-v', '--verbose', action='store_true', help='list per-workout volume differences')
     args = p.parse_args(argv)
 
-    workouts = parse_motra(args.input)
+    if Path(args.input).is_dir():
+        newest = newest_xlsx(Path(args.input))
+        if newest is None:
+            print(f'error: no .xlsx files in {Path(args.input)}/', file=sys.stderr)
+            return 1
+        print(f'Using newest export in {Path(args.input)}/: {newest.name}', file=sys.stderr)
+        args.input = str(newest)
+    if err := missing_file_message(args.input, 'Motra export', '*.xlsx'):
+        print(err, file=sys.stderr)
+        return 1
+    from openpyxl.utils.exceptions import InvalidFileException
+    try:
+        workouts = parse_motra(args.input)
+    except (zipfile.BadZipFile, InvalidFileException) as e:
+        print(f'error: cannot read {args.input} as an Excel .xlsx file ({e})', file=sys.stderr)
+        return 1
     if not workouts:
         print('No workouts found. Is this a Motra export?', file=sys.stderr)
         return 1
@@ -425,6 +465,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f'No workouts overlap rows {args.rows}. Use --list to see row spans.', file=sys.stderr)
             return 1
 
+    if Path(args.map).is_dir():
+        print(f'error: exercise map {args.map} is a folder, not a file', file=sys.stderr)
+        return 1
     mapping = {} if args.keep_motra_names else load_map(args.map)
 
     if args.list:
@@ -471,4 +514,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except OSError as e:  # last resort for file problems (permissions, full disk, ...)
+        print(f'error: {e.strerror or e}' + (f': {e.filename}' if e.filename else ''), file=sys.stderr)
+        sys.exit(1)

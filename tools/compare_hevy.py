@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import argparse
 import csv
+import sys
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
+from pathlib import Path
 
 STRONG_DATE = '%Y-%m-%d %H:%M:%S'
 HEVY_DATE = '%d %b %Y, %H:%M'
@@ -99,6 +101,12 @@ def main():
     p.add_argument('-v', '--verbose', action='store_true', help='list every dropped set')
     args = p.parse_args()
 
+    for label, path in (('Strong CSV', args.strong_csv), ('Hevy export', args.hevy_export)):
+        if not Path(path).is_file():
+            what = 'is a folder, not a file' if Path(path).is_dir() else 'not found'
+            print(f'error: {label} {path} {what}', file=sys.stderr)
+            return 1
+
     strong, hevy = load_strong(args.strong_csv), load_hevy(args.hevy_export)
     offset = detect_offset(strong, hevy)
     print(f'Strong CSV: {len(strong)} workouts, {sum(map(len, strong.values()))} sets')
@@ -154,4 +162,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

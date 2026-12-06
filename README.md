@@ -50,7 +50,7 @@ Motra writes the equipment first ("Dumbbell Lateral Raise"). Strong writes it la
 |---|---|
 | `motra_name` | the name in the Motra export |
 | `strong_name` | the Strong name to write (empty = keep the Motra name) |
-| `confidence` | `high` or `medium`: target is in the reference list `strong_exercises` ([exerciseList.py](exerciseList.py)) · `outside-list`: a well-known Strong name outside that list (`strong_extra_exercises`), so check it in the pilot · `hevy`: a name from Hevy's own library (`hevy_exercises`, e.g. `Low Row (Suspension)`) · `keep`: use the Motra name as is |
+| `confidence` | `high`, `medium` or `outside-list`: target is in `strong_exercises`, Strong's built-in library read from [strong-exercises-list.csv](exercise-master-lists/strong-exercises-list.csv) by [exerciseList.py](exerciseList.py) (`outside-list` is a legacy label for names that were once outside the old hand-made list; they are all in the library now) · `hevy`: a name from Hevy's own library (`hevy_exercises`, e.g. `Low Row (Suspension)`) · `keep`: use the Motra name as is |
 | `note` | why |
 
 Names that are kept become **custom exercises** in Hevy. Six Suspension Trainer exercises map to Hevy's `(Suspension)` exercises. The other TRX / Suspension Trainer exercises have no Hevy equivalent and are kept. A wrong match quietly merges two exercises into one progress chart, so when in doubt, keep.
@@ -171,7 +171,7 @@ The converter warns if any row of a kind Hevy drops remains. Normally there are 
 ## Known limits
 
 - Hevy officially supports only CSV files exported by the Strong app itself. This file follows the layout of a real Strong export, [workouts-sample.strong.csv](workouts-sample.strong.csv), and the tests check it against that export.
-- The `outside-list` names in `exercise_map.csv` are believed to be standard Strong names. The 21 that Hevy recognised are recorded in `hevy_renames` in [exerciseList.py](exerciseList.py).
+- The `outside-list` names in `exercise_map.csv` are all in the Strong library CSV. The 21 that Hevy recognised are recorded in `hevy_renames` in [exerciseList.py](exerciseList.py).
 - Other apps that read Strong CSVs are untested. Some may expect Strong's other export layout (`;`-separated, `Weight (kg)`, `Duration (sec)`).
 
 ## Files
@@ -193,6 +193,19 @@ Source files:
 - [plans/motra-to-strong-conversion-notes.md](plans/motra-to-strong-conversion-notes.md): background and analysis
 - [workouts-sample.strong.csv](workouts-sample.strong.csv): a real Strong app export (1,903 sets), the format reference and test data. Source: [AlexandrosKyriakakis/StrongAppAnalytics](https://github.com/AlexandrosKyriakakis/StrongAppAnalytics/blob/main/Data/strong.csv), MIT license.
 - [tests/test_strong_format.py](tests/test_strong_format.py): tests
+- [tools/clean.py](tools/clean.py): empty the working folders
+
+## Cleaning up
+
+[tools/clean.py](tools/clean.py) deletes the files in the working folders and keeps the folders. It lists the files and asks before deleting:
+
+```sh
+uv run --no-project python tools/clean.py                 # output/ only (always regenerable)
+uv run --no-project python tools/clean.py --hevy-export   # also hevy-export/
+uv run --no-project python tools/clean.py --all           # also motra-source/
+```
+
+Add `--dry-run` to only list the files. `motra-source/` must also be confirmed by typing `DELETE`: it holds your Motra export, which cannot be requested again after Motra shuts down on 2027-03-31. Keep a copy elsewhere first.
 
 ## Tests
 

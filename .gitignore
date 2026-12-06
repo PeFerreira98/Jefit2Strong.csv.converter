@@ -160,11 +160,15 @@ cython_debug/
 #.idea/
 
 # Misc
-plans/
+backup/
+.kilo/
 
 # Personal workout data (never commit)
 motra-source/
 output/
 hevy-export/
+strong-exercises/
+hevy-exercises/
+motra-exercises/
 *.xlsx
 .DS_Store
